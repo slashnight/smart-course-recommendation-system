@@ -1,0 +1,827 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Course Recommendation System</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+        body {
+            font-family: 'Inter', Arial, sans-serif;
+            background: #000;
+            color: #e5e7eb;
+            min-height: 100vh;
+            overflow-x: hidden;
+        }
+
+        /* ── Space Background ── */
+        .space-bg { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+        .stars, .stars-small, .nebula { position: absolute; inset: -20%; }
+        .stars {
+            background-image:
+                radial-gradient(2px 2px at 20px 30px, rgba(255,255,255,.95), transparent 55%),
+                radial-gradient(1.5px 1.5px at 80px 120px, rgba(147,197,253,.95), transparent 55%),
+                radial-gradient(2px 2px at 200px 80px, rgba(255,255,255,.88), transparent 55%),
+                radial-gradient(1.5px 1.5px at 320px 200px, rgba(196,181,253,.9), transparent 55%),
+                radial-gradient(2px 2px at 520px 300px, rgba(255,255,255,.92), transparent 55%);
+            background-size: 600px 400px;
+            opacity: .6;
+            animation: drift 140s linear infinite, twinkle 6s ease-in-out infinite;
+        }
+        .stars-small {
+            background-image:
+                radial-gradient(1px 1px at 15px 45px, rgba(255,255,255,.9), transparent 60%),
+                radial-gradient(1px 1px at 95px 155px, rgba(255,255,255,.9), transparent 60%),
+                radial-gradient(1px 1px at 170px 90px, rgba(125,211,252,.9), transparent 60%),
+                radial-gradient(1px 1px at 390px 260px, rgba(216,180,254,.9), transparent 60%);
+            background-size: 540px 340px;
+            opacity: .45;
+            animation: driftReverse 180s linear infinite, twinkleSoft 9s ease-in-out infinite;
+        }
+        .nebula {
+            background:
+                radial-gradient(circle at 20% 25%, rgba(59,130,246,.17), transparent 28%),
+                radial-gradient(circle at 72% 32%, rgba(75,85,99,.2), transparent 30%),
+                radial-gradient(circle at 58% 78%, rgba(31,41,55,.22), transparent 26%);
+            filter: blur(24px);
+            animation: pulseNebula 14s ease-in-out infinite alternate;
+        }
+        .shooting-star {
+            position: absolute; top: -80px; left: -160px;
+            width: 170px; height: 2px;
+            background: linear-gradient(90deg, rgba(255,255,255,0), rgba(255,255,255,.95));
+            border-radius: 999px;
+            --angle: 24deg; --scale: 1; --travel-x: 1550px; --travel-y: 860px;
+            transform: rotate(var(--angle)) scale(var(--scale)); opacity: 0;
+        }
+        .shooting-star::before {
+            content: ""; position: absolute; right: -2px; top: -1px;
+            width: 5px; height: 5px; border-radius: 50%;
+            background: rgba(255,255,255,.9); box-shadow: 0 0 8px rgba(255,255,255,.85);
+        }
+        .shoot-1 { top: -18%; left: -28%; --angle:24deg; animation: shootDiagonal 12s linear infinite 0s; }
+        .shoot-2 { top: -12%; left: -16%; --angle:21deg; --scale:.9; animation: shootDiagonal 13s linear infinite 1.3s; }
+        .shoot-3 { top: -24%; left: -6%;  --angle:29deg; --scale:.8; animation: shootDiagonal 14s linear infinite 2.5s; }
+        .shoot-4 { top: -30%; left:  4%;  --angle:24deg; --scale:1.05;animation: shootDiagonal 15s linear infinite 3.7s; }
+        .shoot-5 { top: -16%; left: 14%;  --angle:20deg; --scale:.75; animation: shootDiagonal 16s linear infinite 4.9s; }
+        .shoot-6 { top: -22%; left: 24%;  --angle:26deg; --scale:.95; animation: shootDiagonal 17s linear infinite 6.1s; }
+
+        @keyframes drift        { from{transform:translate3d(0,0,0)} to{transform:translate3d(-600px,-400px,0)} }
+        @keyframes driftReverse { from{transform:translate3d(0,0,0)} to{transform:translate3d(540px,340px,0)} }
+        @keyframes twinkle      { 0%,100%{opacity:.5} 50%{opacity:.75} }
+        @keyframes twinkleSoft  { 0%,100%{opacity:.35} 50%{opacity:.55} }
+        @keyframes pulseNebula  { 0%{opacity:.65;transform:scale(1)} 100%{opacity:.9;transform:scale(1.06)} }
+        @keyframes shootDiagonal {
+            0%   { opacity:0; transform:translate3d(0,0,0) rotate(var(--angle)) scale(var(--scale)); }
+            8%   { opacity:.95; }
+            45%  { opacity:0; transform:translate3d(var(--travel-x),var(--travel-y),0) rotate(var(--angle)) scale(var(--scale)); }
+            100% { opacity:0; transform:translate3d(var(--travel-x),var(--travel-y),0) rotate(var(--angle)) scale(var(--scale)); }
+        }
+
+        /* ── Layout ── */
+        .page { min-height:100vh; display:flex; justify-content:center; align-items:flex-start; padding:40px 20px; position:relative; z-index:2; }
+        .container { width:100%; max-width:1080px; }
+        .auth-container { width:100%; max-width:440px; margin:0 auto; }
+
+        /* ── Cards ── */
+        .card {
+            background: rgba(17,24,39,.82);
+            border: 1px solid rgba(55,65,81,.5);
+            backdrop-filter: blur(8px);
+            border-radius: 20px;
+            padding: 28px;
+            box-shadow: 0 20px 45px rgba(0,0,0,.4);
+            margin-bottom: 24px;
+        }
+        .card h2 { font-size:18px; font-weight:700; margin-bottom:20px; color:#f3f4f6; letter-spacing:.2px; }
+        .card h3 { font-size:15px; font-weight:600; margin-bottom:12px; color:#e5e7eb; }
+
+        /* ── Auth ── */
+        .auth-title  { font-size:28px; font-weight:800; color:#f3f4f6; margin-bottom:6px; }
+        .auth-sub    { color:#9ca3af; margin-bottom:22px; font-size:14px; }
+        .auth-links  { margin-top:16px; text-align:center; font-size:14px; }
+        .auth-hint   { margin-top:12px; font-size:13px; color:#6b7280; text-align:center; }
+        label        { display:block; margin-bottom:8px; font-weight:600; font-size:14px; color:#d1d5db; }
+        input[type="text"], input[type="password"] {
+            width:100%; padding:12px 14px;
+            border:1px solid #374151; border-radius:10px;
+            font-size:15px; font-family:inherit;
+            background:#0f172a; color:#e5e7eb;
+            margin-bottom:14px;
+            transition: border-color .2s, box-shadow .2s;
+        }
+        input[type="text"]:focus, input[type="password"]:focus {
+            outline:none; border-color:#6366f1; box-shadow:0 0 0 3px rgba(99,102,241,.2);
+        }
+
+        /* ── Buttons ── */
+        .btn {
+            display:inline-flex; align-items:center; justify-content:center; gap:8px;
+            padding:11px 20px; border:none; border-radius:12px;
+            font-size:14px; font-weight:700; font-family:inherit;
+            cursor:pointer; transition: transform .2s, box-shadow .2s, filter .2s;
+        }
+        .btn:hover { transform:translateY(-2px); filter:brightness(1.08); }
+        .btn-primary { background:linear-gradient(135deg,#4f46e5,#7c3aed); color:#fff; box-shadow:0 8px 20px rgba(99,102,241,.35); }
+        .btn-green   { background:linear-gradient(135deg,#059669,#10b981); color:#fff; box-shadow:0 8px 20px rgba(16,185,129,.35); }
+        .btn-indigo  { background:linear-gradient(135deg,#6366f1,#818cf8); color:#fff; box-shadow:0 8px 20px rgba(99,102,241,.3); }
+        .btn-full    { width:100%; }
+        .btn-login   { background:linear-gradient(135deg,#14532d,#22c55e,#86efac); box-shadow:0 8px 20px rgba(34,197,94,.35); color:#fff; }
+
+        /* ── Links ── */
+        .link { color:#93c5fd; text-decoration:none; font-weight:600; }
+        .link:hover { text-decoration:underline; }
+        .muted { color:#6b7280; font-size:14px; }
+
+        /* ── Error ── */
+        .error {
+            margin-bottom:16px; padding:12px 14px;
+            background:rgba(127,29,29,.45); border:1px solid #7f1d1d;
+            border-radius:10px; color:#fecaca; font-size:14px;
+        }
+
+        /* ── Topbar ── */
+        .topbar {
+            display:flex; justify-content:space-between; align-items:center;
+            margin-bottom:16px; padding-bottom:12px;
+            border-bottom:1px solid rgba(55,65,81,.5);
+        }
+
+        /* ── Step Labels ── */
+        .step-label {
+            display:inline-flex; align-items:center; gap:8px;
+            font-size:13px; font-weight:700; color:#818cf8;
+            text-transform:uppercase; letter-spacing:.8px;
+            margin-bottom:12px;
+        }
+        .step-num {
+            width:22px; height:22px; border-radius:50%;
+            background:#4f46e5; color:#fff;
+            font-size:11px; font-weight:800;
+            display:flex; align-items:center; justify-content:center;
+        }
+
+        /* ── Career Goal Grid ── */
+        .career-grid {
+            display:grid;
+            grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+            gap:14px;
+        }
+        .career-card {
+            cursor:pointer;
+            border:2px solid rgba(55,65,81,.6);
+            border-radius:16px;
+            padding:20px 14px;
+            text-align:center;
+            background:rgba(17,24,39,.7);
+            transition: border-color .2s, background .2s, transform .2s, box-shadow .2s;
+            user-select:none;
+        }
+        .career-card:hover {
+            border-color:#6366f1;
+            background:rgba(99,102,241,.1);
+            transform:translateY(-3px);
+            box-shadow:0 10px 25px rgba(99,102,241,.25);
+        }
+        .career-card.selected {
+            border-color:#818cf8;
+            background:rgba(99,102,241,.2);
+            box-shadow:0 0 0 3px rgba(99,102,241,.3), 0 12px 28px rgba(99,102,241,.3);
+        }
+        .career-icon { font-size:32px; margin-bottom:10px; }
+        .career-name { font-size:13px; font-weight:700; color:#e5e7eb; line-height:1.3; }
+
+        /* ── Skill Sliders ── */
+        .skills-grid {
+            display:grid;
+            grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+            gap:16px;
+            margin-top:12px;
+        }
+        .skill-card {
+            background:rgba(15,23,42,.7);
+            border:1px solid rgba(55,65,81,.5);
+            border-radius:14px;
+            padding:16px;
+            transition: border-color .25s, box-shadow .25s, background .25s;
+        }
+        .skill-card.required {
+            border-color:rgba(251,191,36,.55);
+            background:rgba(251,191,36,.05);
+            box-shadow:0 0 0 1px rgba(251,191,36,.2);
+        }
+        .skill-card.required .skill-name { color:#fbbf24; }
+        .skill-header {
+            display:flex; justify-content:space-between; align-items:center;
+            margin-bottom:10px; gap:8px;
+        }
+        .skill-name { font-size:14px; font-weight:700; color:#e5e7eb; }
+        .skill-icon { font-size:16px; }
+        .prof-badge {
+            font-size:11px; font-weight:700; padding:3px 8px; border-radius:999px;
+            white-space:nowrap; flex-shrink:0;
+        }
+        .prof-advanced     { background:rgba(16,185,129,.2); color:#4ade80; border:1px solid rgba(74,222,128,.3); }
+        .prof-intermediate { background:rgba(245,158,11,.2);  color:#fbbf24; border:1px solid rgba(251,191,36,.3); }
+        .prof-beginner     { background:rgba(239,68,68,.2);   color:#f87171; border:1px solid rgba(248,113,113,.3); }
+        .req-target {
+            font-size:11px; color:#fbbf24; margin-top:6px; font-weight:600;
+        }
+        .slider-row { display:flex; align-items:center; gap:10px; margin-top:4px; }
+        .marks-slider {
+            flex:1; -webkit-appearance:none; height:8px; border-radius:999px;
+            background:linear-gradient(to right, #ef4444, #eab308, #22c55e);
+            outline:none; cursor:pointer; border:none; padding:0;
+        }
+        .marks-slider::-webkit-slider-thumb {
+            -webkit-appearance:none; width:20px; height:20px; border-radius:50%;
+            background:#fff; cursor:pointer;
+            box-shadow:0 2px 6px rgba(0,0,0,.5); border:2px solid #1e1b4b;
+        }
+        .marks-slider::-moz-range-thumb {
+            width:20px; height:20px; border-radius:50%; background:#fff;
+            cursor:pointer; box-shadow:0 2px 6px rgba(0,0,0,.5); border:2px solid #1e1b4b;
+        }
+        .marks-value {
+            font-size:15px; font-weight:800; color:#fff;
+            min-width:32px; text-align:right;
+        }
+
+        /* ── Algorithm + Action Row ── */
+        .actions-row {
+            display:flex; gap:12px; flex-wrap:wrap; align-items:center;
+        }
+        .algo-select {
+            padding:11px 14px; border:1px solid rgba(99,102,241,.4);
+            border-radius:10px; background:#0f172a; color:#e5e7eb;
+            font-size:14px; font-family:inherit; font-weight:600;
+            cursor:pointer; flex-shrink:0;
+            transition: border-color .2s;
+        }
+        .algo-select:focus { outline:none; border-color:#6366f1; }
+
+        /* ── Career Progress Panel ── */
+        .progress-item { margin-bottom:18px; }
+        .progress-header {
+            display:flex; justify-content:space-between; align-items:center;
+            margin-bottom:8px; font-size:14px;
+        }
+        .progress-skill { font-weight:700; color:#e5e7eb; display:flex; align-items:center; gap:6px; }
+        .progress-stat  { font-size:13px; color:#9ca3af; font-weight:600; }
+        .progress-stat.met { color:#4ade80; }
+        .progress-bg {
+            height:10px; background:rgba(55,65,81,.5); border-radius:999px; overflow:hidden;
+        }
+        .progress-fill {
+            height:100%; border-radius:999px;
+            background:linear-gradient(90deg, #6366f1, #818cf8);
+            transition:width .6s ease;
+        }
+        .progress-fill.met { background:linear-gradient(90deg, #10b981, #34d399); }
+
+        /* ── Recommendations ── */
+        .rec-grid { display:grid; gap:14px; }
+        .rec-card {
+            border-radius:16px; padding:18px;
+            background:rgba(15,23,42,.8);
+            border-left:5px solid #4b5563;
+            display:flex; flex-direction:column; gap:8px;
+            transition: transform .2s, box-shadow .2s;
+        }
+        .rec-card:hover { transform:translateY(-2px); box-shadow:0 12px 28px rgba(0,0,0,.3); }
+        .rec-card.score-high   { border-left-color:#10b981; background:rgba(16,185,129,.06); }
+        .rec-card.score-medium { border-left-color:#f59e0b; background:rgba(245,158,11,.06); }
+        .rec-card.score-low    { border-left-color:#ef4444; background:rgba(239,68,68,.06); }
+        .rec-card.score-locked { border-left-color:#374151; background:rgba(55,65,81,.06); opacity:.65; }
+        .rec-card-top { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; }
+        .rec-name { font-size:16px; font-weight:700; color:#f3f4f6; }
+        .score-badge {
+            display:inline-flex; align-items:center; gap:4px;
+            padding:4px 10px; border-radius:999px;
+            font-size:12px; font-weight:800; flex-shrink:0;
+        }
+        .badge-high   { background:#065f46; color:#6ee7b7; }
+        .badge-medium { background:#78350f; color:#fcd34d; }
+        .badge-low    { background:#7f1d1d; color:#fca5a5; }
+        .badge-locked { background:#1f2937; color:#6b7280; }
+        .rec-meta { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+        .skill-tag {
+            display:inline-flex; align-items:center; gap:4px;
+            padding:3px 9px; border-radius:999px;
+            font-size:12px; font-weight:600;
+            background:rgba(99,102,241,.15); color:#a5b4fc;
+            border:1px solid rgba(99,102,241,.25);
+        }
+        .diff-tag {
+            padding:3px 9px; border-radius:999px; font-size:11px; font-weight:700;
+        }
+        .diff-easy   { background:rgba(16,185,129,.15); color:#6ee7b7; }
+        .diff-medium { background:rgba(245,158,11,.15);  color:#fcd34d; }
+        .diff-hard   { background:rgba(239,68,68,.15);   color:#fca5a5; }
+        .rec-explanation { font-size:13px; color:#9ca3af; line-height:1.55; }
+        .gap-bar-bg { height:6px; background:rgba(55,65,81,.5); border-radius:999px; margin-top:4px; }
+        .gap-bar-fill { height:100%; border-radius:999px; background:linear-gradient(90deg,#6366f1,#a78bfa); max-width:100%; }
+
+        /* ── Path ── */
+        .path-stats { display:flex; gap:14px; flex-wrap:wrap; margin-bottom:24px; }
+        .stat-card {
+            flex:1; min-width:120px;
+            background:rgba(99,102,241,.1); border:1px solid rgba(99,102,241,.3);
+            border-radius:14px; padding:14px; text-align:center;
+        }
+        .stat-val  { font-size:26px; font-weight:800; color:#a5b4fc; }
+        .stat-label{ font-size:12px; color:#c7d2fe; margin-top:4px; }
+        .path-flow {
+            display:flex; align-items:center; gap:12px;
+            flex-wrap:wrap; justify-content:center; padding:16px 0;
+        }
+        .path-step { display:flex; flex-direction:column; align-items:center; gap:6px; }
+        .step-circle {
+            width:28px; height:28px; border-radius:50%;
+            background:#6366f1; color:#fff;
+            font-size:12px; font-weight:800;
+            display:flex; align-items:center; justify-content:center;
+        }
+        .step-box {
+            padding:12px 18px;
+            background:rgba(17,24,39,.9); color:#e5e7eb;
+            border-radius:14px; font-weight:700; font-size:13px;
+            border:2px solid #6366f1; text-align:center; line-height:1.4;
+        }
+        .step-skill-tag {
+            font-size:10px; font-weight:600; color:#818cf8; margin-top:2px;
+        }
+        .path-arrow { color:#6366f1; font-weight:800; font-size:22px; margin-bottom:34px; flex-shrink:0; }
+        .goal-box {
+            padding:12px 18px;
+            background:rgba(16,185,129,.15); color:#4ade80;
+            border-radius:14px; font-weight:700; font-size:13px;
+            border:2px solid #10b981; text-align:center; line-height:1.4;
+        }
+
+        /* ── Schedule ── */
+        .schedule-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(200px,1fr)); gap:16px; }
+        .sem-card {
+            border-radius:16px; padding:18px;
+            border:1px solid rgba(16,185,129,.35);
+            background:rgba(16,185,129,.05);
+        }
+        .sem-title { font-size:14px; font-weight:800; color:#10b981; margin-bottom:14px; padding-bottom:10px; border-bottom:1px solid rgba(16,185,129,.2); }
+        .sem-course {
+            margin-bottom:10px; padding:10px 12px;
+            background:rgba(17,24,39,.85); border-radius:10px;
+            border-left:3px solid #10b981;
+        }
+        .sem-course-name { font-size:13px; font-weight:700; color:#e5e7eb; }
+        .sem-course-meta { font-size:11px; color:#6b7280; margin-top:4px; display:flex; gap:6px; }
+
+        /* ── All-met banner ── */
+        .all-met-banner {
+            display:flex; align-items:center; gap:14px;
+            background:rgba(16,185,129,.12); border:1px solid rgba(16,185,129,.4);
+            border-radius:16px; padding:20px;
+        }
+        .all-met-icon { font-size:36px; }
+
+        /* ── Section header ── */
+        .section-header {
+            display:flex; align-items:center; gap:10px; margin-bottom:20px;
+        }
+        .section-header h2 { margin-bottom:0; }
+    </style>
+</head>
+<body>
+<div class="space-bg">
+    <div class="nebula"></div>
+    <div class="stars"></div>
+    <div class="stars-small"></div>
+    <div class="shooting-star shoot-1"></div>
+    <div class="shooting-star shoot-2"></div>
+    <div class="shooting-star shoot-3"></div>
+    <div class="shooting-star shoot-4"></div>
+    <div class="shooting-star shoot-5"></div>
+    <div class="shooting-star shoot-6"></div>
+</div>
+
+<div class="page">
+
+    {# ════════════════════════════ LOGIN ════════════════════════════ #}
+    {% if mode == "login" %}
+    <div class="auth-container">
+        <div class="card">
+            <h1 class="auth-title">Welcome Back 👋</h1>
+            <p class="auth-sub">Login to access your personalised career roadmap.</p>
+            {% if error_message %}<div class="error">{{ error_message }}</div>{% endif %}
+            <form action="/login" method="post">
+                <label for="username">Username</label>
+                <input type="text" id="username" name="username" placeholder="Enter username" required>
+                <label for="password">Password</label>
+                <input type="password" id="password" name="password" placeholder="Enter password" required>
+                <button class="btn btn-login btn-full" type="submit">Login</button>
+            </form>
+            <div class="auth-links">New here? <a class="link" href="/signup">Create an account</a></div>
+            <div class="auth-hint">Demo: admin / admin123</div>
+        </div>
+    </div>
+
+    {# ════════════════════════════ SIGNUP ════════════════════════════ #}
+    {% elif mode == "signup" %}
+    <div class="auth-container">
+        <div class="card">
+            <h1 class="auth-title">Create Account 🚀</h1>
+            <p class="auth-sub">Get smart course recommendations tailored to your career goal.</p>
+            {% if error_message %}<div class="error">{{ error_message }}</div>{% endif %}
+            <form action="/signup" method="post">
+                <label for="username">Username</label>
+                <input type="text" id="username" name="username" placeholder="Choose a username" required>
+                <label for="password">Password</label>
+                <input type="password" id="password" name="password" placeholder="Create a password" required>
+                <label for="confirm_password">Confirm Password</label>
+                <input type="password" id="confirm_password" name="confirm_password" placeholder="Re-enter password" required>
+                <button class="btn btn-primary btn-full" type="submit">Create Account</button>
+            </form>
+            <div class="auth-links">Already have an account? <a class="link" href="/login">Login</a></div>
+        </div>
+    </div>
+
+    {# ════════════════════════════ DASHBOARD ════════════════════════════ #}
+    {% else %}
+    <div class="container">
+
+        <!-- Topbar -->
+        <div class="topbar">
+            <span class="muted">Logged in as <strong style="color:#e5e7eb">{{ username }}</strong></span>
+            <a class="link" href="/logout">Logout</a>
+        </div>
+
+        <!-- Page header -->
+        <div style="text-align:center; margin-bottom:32px;">
+            <h1 style="font-size:26px; font-weight:800; color:#f3f4f6; margin-bottom:6px;">
+                🎓 Smart Course Recommendation System
+            </h1>
+            <p class="muted">Tell us your career goal and current skills — we'll build your roadmap.</p>
+        </div>
+
+        <form action="/recommend" method="post" id="mainForm">
+
+            {# ── STEP 1: Career Goal ── #}
+            <div class="card">
+                <div class="step-label"><span class="step-num">1</span> Choose Your Career Goal</div>
+                {% if error_message %}
+                    <div class="error">{{ error_message }}</div>
+                {% endif %}
+                <div class="career-grid">
+                    {% for goal in career_goals %}
+                    {% set idx = loop.index %}
+                    <div class="career-card {% if student and student.career_goal == goal %}selected{% endif %}"
+                         id="career_{{ idx }}"
+                         onclick="selectGoal('{{ goal }}', {{ idx }})">
+                        <div class="career-icon">{{ career_icons[goal] }}</div>
+                        <div class="career-name">{{ goal }}</div>
+                        <input type="radio" name="career_goal" value="{{ goal }}"
+                               id="radio_{{ idx }}"
+                               {% if student and student.career_goal == goal %}checked{% endif %}
+                               style="display:none">
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
+
+            {# ── STEP 2: Skill Marks ── #}
+            <div class="card">
+                <div class="step-label"><span class="step-num">2</span> Rate Your Current Skill Level</div>
+                <p class="muted" id="skills-hint" style="margin-bottom:16px;">
+                    Select a career goal above — required skills will be highlighted in <span style="color:#fbbf24">amber</span>.
+                </p>
+                <div class="skills-grid">
+                    {% for skill in skills %}
+                    {% set sk = skill | replace(' ', '_') | replace('&', 'and') | replace('/', '_') %}
+                    {% set cur = student.skill_marks.get(skill, 0) if student else 0 %}
+                    {% if cur >= 75 %}
+                        {% set prof = "Advanced" %}{% set prof_cls = "prof-advanced" %}
+                    {% elif cur >= 40 %}
+                        {% set prof = "Intermediate" %}{% set prof_cls = "prof-intermediate" %}
+                    {% else %}
+                        {% set prof = "Beginner" %}{% set prof_cls = "prof-beginner" %}
+                    {% endif %}
+                    <div class="skill-card" id="skillcard_{{ sk }}" data-skill="{{ skill }}">
+                        <div class="skill-header">
+                            <span class="skill-name">{{ skill_icons[skill] }} {{ skill }}</span>
+                            <span class="prof-badge {{ prof_cls }}" id="badge_{{ sk }}">{{ prof }}</span>
+                        </div>
+                        <div class="slider-row">
+                            <input type="range" class="marks-slider"
+                                   name="skill_{{ sk }}"
+                                   id="slider_{{ sk }}"
+                                   min="0" max="100"
+                                   value="{{ cur }}"
+                                   oninput="updateBadge('{{ sk }}', this.value)">
+                            <span class="marks-value" id="val_{{ sk }}">{{ cur }}</span>
+                        </div>
+                        <div class="req-target" id="req_{{ sk }}" style="display:none"></div>
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
+
+            {# ── STEP 3: Actions ── #}
+            <div class="card">
+                <div class="step-label"><span class="step-num">3</span> Choose an Action</div>
+                <div class="actions-row">
+                    <select name="algorithm" class="algo-select" id="algoSelect"
+                            title="Algorithm for pathfinding">
+                        <option value="BFS"   {% if ai_stats and ai_stats.algorithm=='BFS'    %}selected{% endif %}>BFS (Breadth-First)</option>
+                        <option value="DFS"   {% if ai_stats and ai_stats.algorithm=='DFS'    %}selected{% endif %}>DFS (Depth-First)</option>
+                        <option value="UCS"   {% if ai_stats and ai_stats.algorithm=='UCS'    %}selected{% endif %}>UCS (Uniform Cost)</option>
+                        <option value="Greedy"{% if ai_stats and ai_stats.algorithm=='Greedy' %}selected{% endif %}>Greedy Best-First</option>
+                        <option value="A*"    {% if ai_stats and ai_stats.algorithm=='A*'     %}selected{% endif %}>A* Search</option>
+                    </select>
+                    <button class="btn btn-primary" type="submit" name="action_type" value="recommend">
+                        📚 Get Recommendations
+                    </button>
+                    <button class="btn btn-indigo" type="submit" name="action_type" value="find_path">
+                        🗺️ Find Learning Path
+                    </button>
+                    <button class="btn btn-green" type="submit" name="action_type" value="schedule">
+                        📅 Generate Schedule
+                    </button>
+                </div>
+                <p class="muted" style="margin-top:12px; font-size:12px;">
+                    Algorithm selector applies to <strong>Find Learning Path</strong> only.
+                </p>
+            </div>
+
+        </form>
+
+        {# ── Career Progress Panel ── #}
+        {% if career_progress %}
+        <div class="card" style="border:1px solid rgba(99,102,241,.35);">
+            <div class="section-header">
+                <h2>📈 Career Progress — {{ student.career_goal }}</h2>
+            </div>
+            {% set all_met = career_progress | selectattr('met') | list | length == career_progress | length %}
+            {% if all_met %}
+            <div class="all-met-banner">
+                <span class="all-met-icon">🎉</span>
+                <div>
+                    <strong style="color:#4ade80; font-size:16px;">You're Job-Ready!</strong>
+                    <p style="color:#86efac; font-size:14px; margin-top:4px;">
+                        All required skills for <strong>{{ student.career_goal }}</strong> are at target level.
+                    </p>
+                </div>
+            </div>
+            {% else %}
+            {% for item in career_progress %}
+            <div class="progress-item">
+                <div class="progress-header">
+                    <span class="progress-skill">
+                        {{ skill_icons[item.skill] }} {{ item.skill }}
+                        <span class="prof-badge {% if item.proficiency == 'Advanced' %}prof-advanced{% elif item.proficiency == 'Intermediate' %}prof-intermediate{% else %}prof-beginner{% endif %}" style="font-size:10px;">
+                            {{ item.prof_emoji }} {{ item.proficiency }}
+                        </span>
+                    </span>
+                    <span class="progress-stat {% if item.met %}met{% endif %}">
+                        {% if item.met %}
+                            ✅ {{ item.current }}/{{ item.required }} — Ready!
+                        {% else %}
+                            {{ item.current }}/{{ item.required }} — Need +{{ item.gap }}
+                        {% endif %}
+                    </span>
+                </div>
+                <div class="progress-bg">
+                    <div class="progress-fill {% if item.met %}met{% endif %}" style="width:{{ item.pct }}%"></div>
+                </div>
+            </div>
+            {% endfor %}
+            {% endif %}
+        </div>
+        {% endif %}
+
+        {# ── Recommendations ── #}
+        {% if recommendations is not none %}
+        <div class="card">
+            <div class="section-header">
+                <h2>📚 Recommended Courses for {{ student.career_goal }}</h2>
+            </div>
+            {% set visible = recommendations | rejectattr('locked') | list %}
+            {% if visible %}
+            <div class="rec-grid">
+                {% for course in recommendations %}
+                {% if not course.locked %}
+                    {% if course.score >= 70 %}
+                        {% set sc = "score-high" %}{% set bc = "badge-high" %}{% set level = "Strong Match" %}
+                    {% elif course.score >= 35 %}
+                        {% set sc = "score-medium" %}{% set bc = "badge-medium" %}{% set level = "Good Match" %}
+                    {% else %}
+                        {% set sc = "score-low" %}{% set bc = "badge-low" %}{% set level = "Low Priority" %}
+                    {% endif %}
+                    <div class="rec-card {{ sc }}">
+                        <div class="rec-card-top">
+                            <div class="rec-name">{{ course.name }}</div>
+                            <div class="score-badge {{ bc }}">{{ level }} · {{ course.score }}</div>
+                        </div>
+                        <div class="rec-meta">
+                            <span class="skill-tag">{{ course.skill_icon }} {{ course.skill_taught }}</span>
+                            <span class="diff-tag diff-{{ course.difficulty }}">{{ course.difficulty | capitalize }}</span>
+                            <span class="prof-badge {% if course.proficiency == 'Advanced' %}prof-advanced{% elif course.proficiency == 'Intermediate' %}prof-intermediate{% else %}prof-beginner{% endif %}">
+                                {{ course.prof_emoji }} {{ course.proficiency }}
+                            </span>
+                        </div>
+                        {% if course.gap_closed > 0 %}
+                        <div>
+                            <div style="font-size:11px; color:#6b7280; margin-bottom:4px;">Closes {{ course.gap_closed }} mark gap</div>
+                            <div class="gap-bar-bg">
+                                <div class="gap-bar-fill" style="width:{{ [course.score, 100] | min }}%"></div>
+                            </div>
+                        </div>
+                        {% endif %}
+                        <div class="rec-explanation">{{ course.explanation }}</div>
+                    </div>
+                {% endif %}
+                {% endfor %}
+            </div>
+            {# Locked courses collapsed section #}
+            {% set locked = recommendations | selectattr('locked') | list %}
+            {% if locked %}
+            <details style="margin-top:20px;">
+                <summary style="cursor:pointer; color:#6b7280; font-size:13px; font-weight:600; padding:8px 0;">
+                    🔒 {{ locked | length }} locked course(s) — prerequisites not yet met
+                </summary>
+                <div class="rec-grid" style="margin-top:12px;">
+                    {% for course in locked %}
+                    <div class="rec-card score-locked">
+                        <div class="rec-card-top">
+                            <div class="rec-name" style="color:#9ca3af;">🔒 {{ course.name }}</div>
+                            <span class="score-badge badge-locked">Locked</span>
+                        </div>
+                        <div class="rec-explanation">{{ course.explanation }}</div>
+                    </div>
+                    {% endfor %}
+                </div>
+            </details>
+            {% endif %}
+            {% else %}
+            <p class="muted">No courses available right now. You may already meet all requirements! 🎉</p>
+            {% endif %}
+        </div>
+        {% endif %}
+
+        {# ── Learning Path ── #}
+        {% if ai_path is not none %}
+        <div class="card" style="border:1px solid rgba(99,102,241,.45);">
+            <div class="section-header">
+                <h2>🗺️ Learning Path to <em style="color:#818cf8;">{{ ai_stats.target }}</em></h2>
+            </div>
+            {% if ai_path | length == 0 %}
+            <div class="all-met-banner">
+                <span class="all-met-icon">✅</span>
+                <div>
+                    <strong style="color:#4ade80; font-size:16px;">Already Job-Ready!</strong>
+                    <p style="color:#86efac; font-size:14px; margin-top:4px;">
+                        You already meet all skill requirements. No further courses needed.
+                    </p>
+                </div>
+            </div>
+            {% else %}
+            <div class="path-stats">
+                <div class="stat-card">
+                    <div class="stat-val">{{ ai_stats.steps }}</div>
+                    <div class="stat-label">Courses to Complete</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-val" style="color:{% if ai_stats.effort == 'Low' %}#4ade80{% elif ai_stats.effort == 'Moderate' %}#fbbf24{% else %}#f87171{% endif %};">
+                        {{ ai_stats.effort }}
+                    </div>
+                    <div class="stat-label">Overall Effort</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-val" style="font-size:18px;">{{ ai_stats.algorithm }}</div>
+                    <div class="stat-label">Search Method</div>
+                </div>
+            </div>
+            <p class="muted" style="margin-bottom:16px; font-size:13px;">Follow these steps in order to reach your career goal:</p>
+            <div class="path-flow">
+                {% for step in ai_path %}
+                <div class="path-step">
+                    <div class="step-circle">{{ loop.index }}</div>
+                    <div class="step-box">
+                        {{ step.name }}
+                        <div class="step-skill-tag">{{ step.skill_icon }} {{ step.teaches }}</div>
+                    </div>
+                    <span class="diff-tag diff-{{ step.difficulty }}" style="font-size:10px;">{{ step.difficulty }}</span>
+                </div>
+                {% if not loop.last %}
+                <div class="path-arrow">→</div>
+                {% endif %}
+                {% endfor %}
+                <div class="path-arrow">→</div>
+                <div class="path-step">
+                    <div class="step-circle" style="background:#10b981;">🎯</div>
+                    <div class="goal-box">
+                        {{ ai_stats.target }}
+                        <div class="step-skill-tag" style="color:#34d399;">GOAL REACHED</div>
+                    </div>
+                </div>
+            </div>
+            {% endif %}
+        </div>
+        {% endif %}
+
+        {# ── Semester Schedule ── #}
+        {% if ai_schedule is not none %}
+        <div class="card" style="border:1px solid rgba(16,185,129,.4);">
+            <div class="section-header">
+                <h2>📅 Semester Schedule — {{ student.career_goal }}</h2>
+            </div>
+            <p class="muted" style="margin-bottom:20px; font-size:13px;">
+                Generated using Backtracking CSP — balances skill prerequisites and difficulty workload.
+            </p>
+            <div class="schedule-grid">
+                {% for sem, course_names in ai_schedule %}
+                <div class="sem-card">
+                    <div class="sem-title">📖 Semester {{ sem }}</div>
+                    {% for cname in course_names %}
+                    {% set c = courses_data | selectattr('name', 'equalto', cname) | first %}
+                    <div class="sem-course">
+                        <div class="sem-course-name">{{ cname }}</div>
+                        <div class="sem-course-meta">
+                            <span>{{ skill_icons.get(c.teaches, '📚') }} {{ c.teaches }}</span>
+                            <span class="diff-tag diff-{{ c.difficulty }}" style="font-size:10px; padding:1px 6px;">{{ c.difficulty }}</span>
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+        {% endif %}
+
+    </div>
+    {% endif %}
+</div>
+
+<script>
+    const JOB_REQUIREMENTS = {{ job_requirements | tojson }};
+    const CAREER_GOALS = {{ career_goals | tojson }};
+    let selectedGoal = "{{ student.career_goal if student else '' }}";
+
+    function selectGoal(goal, idx) {
+        selectedGoal = goal;
+        document.getElementById('radio_' + idx).checked = true;
+        document.querySelectorAll('.career-card').forEach(c => c.classList.remove('selected'));
+        document.getElementById('career_' + idx).classList.add('selected');
+        updateSkillHighlights();
+        document.getElementById('skills-hint').style.display = 'none';
+    }
+
+    function updateSkillHighlights() {
+        const required = JOB_REQUIREMENTS[selectedGoal] || {};
+        document.querySelectorAll('.skill-card').forEach(card => {
+            const skill = card.dataset.skill;
+            const reqDiv = card.querySelector('[id^="req_"]');
+            if (required[skill] !== undefined) {
+                card.classList.add('required');
+                if (reqDiv) {
+                    reqDiv.style.display = 'block';
+                    reqDiv.textContent = '🎯 Target: ' + required[skill] + '/100 for ' + selectedGoal;
+                }
+            } else {
+                card.classList.remove('required');
+                if (reqDiv) reqDiv.style.display = 'none';
+            }
+        });
+    }
+
+    function updateBadge(key, value) {
+        const v = parseInt(value);
+        document.getElementById('val_' + key).textContent = value;
+        const badge = document.getElementById('badge_' + key);
+        if (v >= 75) {
+            badge.textContent = 'Advanced';
+            badge.className = 'prof-badge prof-advanced';
+        } else if (v >= 40) {
+            badge.textContent = 'Intermediate';
+            badge.className = 'prof-badge prof-intermediate';
+        } else {
+            badge.textContent = 'Beginner';
+            badge.className = 'prof-badge prof-beginner';
+        }
+    }
+
+    // Init: restore highlights on page load if a goal was previously selected
+    window.addEventListener('DOMContentLoaded', () => {
+        if (selectedGoal) {
+            const idx = CAREER_GOALS.indexOf(selectedGoal) + 1;
+            if (idx > 0) {
+                const card = document.getElementById('career_' + idx);
+                if (card) card.classList.add('selected');
+                updateSkillHighlights();
+                document.getElementById('skills-hint').style.display = 'none';
+            }
+        }
+    });
+</script>
+</body>
+</html>
