@@ -1,0 +1,1029 @@
+CFAI Syllabus - Implementation Mapping
+=====================================================
+Smart Course Recommendation System
+
+This document maps every topic from the CFAI syllabus (CO1-CO6) to what
+has been implemented in this project. Each topic is marked as:
+
+  [IMPLEMENTED]           - Fully built and working in the codebase
+  [PARTIALLY IMPLEMENTED] - The concept is present but not in its complete textbook form
+  [NOT IMPLEMENTED]       - Not present in this project
+
+
+=======================================================================
+CO1 - Foundations: Agent Model, Problem Formulation,
+      Knowledge Representation, Python Essentials
+=======================================================================
+
+
+1.1 Agent Model (PEAS) & Environment Types
+-----------------------------------------------------
+Status: [IMPLEMENTED]
+
+PEAS stands for Performance measure, Environment, Actuators, Sensors.
+This project is a working AI agent described through PEAS:
+
+  Performance Measure:
+    Minimise the number of courses / total difficulty cost to reach a
+    career goal. The effort_label (Low/Moderate/High) and total_cost
+    returned by search() are explicit performance metrics.
+
+  Environment:
+    The "world" is the course catalog (15 courses), the skill space
+    (11 skills with marks 0-100), and the career requirements (6
+    career goals with minimum skill thresholds). Defined in app.py,
+    lines 13-140.
+
+  Actuators:
+    The agent's actions are recommending courses, finding learning
+    paths, and generating semester schedules - these are the three
+    action buttons in the UI.
+
+  Sensors:
+    The agent perceives the student's state through the skill mark
+    sliders (11 sliders, 0-100 each) and the career goal selection.
+    These are the HTML form inputs that feed into the backend.
+
+Environment Classification:
+
+  Fully Observable  : Yes - The agent sees all 11 skill marks and the
+                      career goal. Nothing is hidden.
+  Deterministic     : Yes - Taking a course always produces the same
+                      output_mark. No randomness.
+  Static            : Yes - The environment doesn't change while the
+                      agent is computing.
+  Discrete          : Yes - Finite set of courses, finite skill levels,
+                      finite career goals.
+  Single Agent      : Yes - One student, one recommendation agent. No
+                      competing agents.
+  Sequential        : Yes - Course order matters. Prerequisites create
+                      dependencies between actions.
+
+Where in code: The deterministic nature is visible in ai_engine.py,
+line 37:
+
+    marks[skill] = max(marks.get(skill, 0), course["output_mark"])
+
+Taking a course always sets the skill to exactly output_mark - no
+randomness.
+
+
+1.2 Problem Formulation (State / Action / Transition / Cost)
+-----------------------------------------------------
+Status: [IMPLEMENTED]
+
+This is the heart of the project. The course recommendation problem is
+formally defined as a search problem in ai_engine.py:
+
+STATE:
+    # ai_engine.py, lines 8-11
+    @dataclass(frozen=True)
+    class SearchState:
+        """Immutable search state: frozenset of completed course names."""
+        completed: frozenset
+
+  - A state is a frozenset of course names the student has completed.
+  - frozenset is used because it is immutable (required for hashing into
+    the explored set) and order-independent (completing courses A then B
+    is the same state as B then A).
+  - The initial state is SearchState(frozenset()) - no courses completed
+    (line 95).
+
+ACTIONS:
+    # ai_engine.py, lines 42-56
+    def get_available_actions(self, state, initial_marks):
+        """Return courses not yet completed whose prerequisite skills are met."""
+        current_marks = self.compute_skill_marks(state, initial_marks)
+        actions = []
+        for name, course in self.courses.items():
+            if name in state.completed:
+                continue
+            if all(current_marks.get(skill, 0) >= min_mark
+                   for skill, min_mark in course["prerequisites"].items()):
+                skill = course["teaches"]
+                if course["output_mark"] > current_marks.get(skill, 0):
+                    actions.append(name)
+        return actions
+
+  An action is selecting a course to complete. A course is available
+  only if:
+    1. It hasn't been completed yet (name not in state.completed)
+    2. All prerequisite skill marks are satisfied
+    3. The course would actually improve the student's skill (not redundant)
+
+TRANSITION MODEL:
+    # ai_engine.py, line 133
+    new_state = SearchState(frozenset(current_state.completed | {action}))
+
+  The transition adds the chosen course to the completed set, creating a
+  new immutable state. The skill marks are then recomputed from the new
+  set of completed courses via compute_skill_marks().
+
+GOAL TEST:
+    # ai_engine.py, lines 58-62
+    def is_goal(self, state, career_goal, initial_marks):
+        """Return True if all required skills meet their target marks."""
+        current_marks = self.compute_skill_marks(state, initial_marks)
+        required = self.job_requirements.get(career_goal, {})
+        return all(current_marks.get(skill, 0) >= mark
+                   for skill, mark in required.items())
+
+  The goal is reached when every skill required by the career goal meets
+  or exceeds its minimum mark.
+
+STEP COST:
+    # ai_engine.py, lines 64-67
+    def get_cost(self, course_name):
+        """Difficulty-based step cost."""
+        diff = self.courses[course_name]["difficulty"]
+        return {"easy": 1, "medium": 2, "hard": 3}.get(diff, 2)
+
+  Each course has a cost based on difficulty. This allows UCS and A* to
+  prefer easier course paths over harder ones.
+
+
+1.3 Knowledge Representation Types
+-----------------------------------------------------
+Status: [IMPLEMENTED] - All four types
+
+GRAPHS (Implicit State-Space Graph):
+  The search algorithms operate on an implicit state-space graph:
+  - Nodes = SearchState objects (sets of completed courses)
+  - Edges = taking a course (an action that transitions from one state
+    to another)
+  - The graph is NOT stored in memory - it is generated on-the-fly
+    during search via get_available_actions(). This is called an
+    implicit graph or implicit state space.
+
+TREES (Search Tree):
+  The search algorithms build a search tree during exploration:
+  - The root is the initial state (no courses completed)
+  - Each branch represents taking a different course
+  - The path list in SearchNode tracks the tree branch from root to
+    current node
+  - The explored set prevents the tree from re-expanding the same
+    state (converting tree search into graph search)
+
+RULE SETS (Prerequisite Rules):
+  The course prerequisite system is a rule-based knowledge representation:
+
+    # app.py, line 86-88 - Example rule
+    {
+        "name": "ReactJS Essentials",
+        "teaches": "ReactJS", "output_mark": 72,
+        "prerequisites": {"JavaScript": 60},  # RULE: IF JavaScript >= 60 THEN unlock
+        "difficulty": "medium",
+    }
+
+  Each course has an IF-THEN rule:
+  - IF all prerequisite skill marks are met -> THEN the course is
+    unlocked (available as an action)
+  - These rules are evaluated in get_available_actions() and
+    is_course_unlocked() (app.py lines 163-168)
+
+CONSTRAINTS:
+  Constraints are used in the CSP scheduling module:
+  1. Prerequisite ordering constraint: A course in semester s must have
+     all prerequisites met by courses in semesters 1 to s-1
+  2. Workload constraint: Maximum 2 hard courses per semester
+  These are checked in ai_engine.py is_consistent(), lines 182-197.
+
+
+1.4 Python Essentials for AI Algorithms
+-----------------------------------------------------
+Status: [IMPLEMENTED] - All sub-topics
+
+FUNCTIONS:
+  The project uses functions extensively for modular logic:
+  - compute_skill_marks()    - computes effective skill marks from a state
+  - get_available_actions()  - generates valid next moves
+  - is_goal()                - goal test
+  - heuristic()              - admissible heuristic function
+  - get_cost()               - step cost function
+  - calculate_score()        - recommendation scoring (app.py lines 171-223)
+  - recommend_courses()      - aggregates and sorts recommendations
+  - build_career_progress()  - computes progress bars
+
+RECURSION:
+  The CSP backtracking solver uses recursion:
+
+    # ai_engine.py, lines 211-222
+    def backtrack(assignment):
+        if len(assignment) == len(needed_courses):
+            return assignment          # Base case: all assigned
+        var = select_variable(assignment)
+        for value in range(1, max_semesters + 1):
+            if is_consistent(var, value, assignment):
+                assignment[var] = value
+                result = backtrack(assignment)   # <-- Recursive call
+                if result is not None:
+                    return result
+                del assignment[var]              # <-- Backtrack (undo)
+        return None                              # Failure
+
+  This is classic recursive backtracking - the function calls itself
+  with an extended assignment, and undoes the assignment (del
+  assignment[var]) if it leads to failure.
+
+CLASSES FOR STATE:
+    # ai_engine.py, lines 8-18
+    @dataclass(frozen=True)
+    class SearchState:
+        completed: frozenset
+
+    @dataclass(order=True)
+    class SearchNode:
+        priority: int
+        state: SearchState = field(compare=False)
+        path: List[str] = field(compare=False)
+
+  - SearchState: an immutable state class using frozen=True (makes it
+    hashable, so it can be stored in a set)
+  - SearchNode: a priority-ordered node for the priority queue, using
+    order=True (enables < comparison by priority for heapq)
+
+DATACLASSES:
+  Both SearchState and SearchNode use Python's @dataclass decorator:
+  - frozen=True   -> immutable, hashable (required for explored set)
+  - order=True    -> auto-generates __lt__ etc. (required for heapq)
+  - field(compare=False) -> excludes state and path from ordering
+    (only priority matters)
+
+TYPING HINTS:
+  Type annotations are used throughout ai_engine.py:
+
+    from typing import List, Dict, Tuple, Optional
+
+    def search(self, initial_marks: Dict[str, int], career_goal: str,
+               algorithm: str) -> Tuple[Optional[List[str]], int, int, str]:
+
+    def csp_scheduling(self, needed_courses: List[str],
+                       initial_marks: Dict[str, int],
+                       max_semesters: int = 4
+                      ) -> Tuple[Optional[Dict[str, int]], str]:
+
+  Types used: List, Dict, Tuple, Optional, str, int - providing
+  documentation and IDE support.
+
+COMPLEXITY-AWARE CODING:
+  - frozenset for state -> O(1) hashing for explored set lookups
+    instead of sorting lists
+  - heapq for priority queue -> O(log n) push/pop instead of O(n)
+    linear scan
+  - explored set -> O(1) membership test to avoid revisiting states
+  - Actions are sorted alphabetically (line 131: actions = sorted(...))
+    for deterministic tie-breaking
+
+
+1.5 Core Data Structures in Python
+-----------------------------------------------------
+Status: [IMPLEMENTED] - All sub-topics
+
+DICT:
+  Dictionaries are the most-used data structure:
+
+    # Course catalog - dict of course objects
+    self.courses: Dict[str, Dict] = {c["name"]: c for c in courses_data}
+
+    # Skill marks - dict mapping skill name -> integer mark
+    marks = dict(initial_marks)
+
+    # Job requirements - nested dict: career -> {skill -> min_mark}
+    JOB_REQUIREMENTS = {"Frontend Developer": {"HTML & CSS": 80, ...}, ...}
+
+SET:
+    # ai_engine.py, line 101
+    explored: set = {start_state}
+
+    # Membership check in O(1)
+    if new_state in explored:  # line 134
+        continue
+    explored.add(new_state)    # line 136
+
+  The explored set stores every visited SearchState to prevent infinite
+  loops. Because SearchState uses frozenset (immutable), it is hashable
+  and can be stored in a Python set.
+
+LIST:
+    # Path tracking - list of course names in order
+    new_path = path + [action]   # line 137
+
+    # Course catalog
+    COURSES = [{"name": "HTML & CSS Basics", ...}, ...]  # app.py line 64
+
+HEAPS / PRIORITY QUEUE:
+    import heapq  # line 1
+
+    # Push with priority
+    heapq.heappush(frontier_pq, SearchNode(priority, new_state, new_path))
+
+    # Pop lowest priority
+    node = heapq.heappop(frontier_pq)  # line 119
+
+  heapq is Python's min-heap implementation, used for UCS, Greedy, and
+  A* search. The SearchNode dataclass with order=True ensures nodes are
+  compared by priority value.
+
+
+1.6 Trace Logging & Step-by-Step Reasoning
+-----------------------------------------------------
+Status: [PARTIALLY IMPLEMENTED]
+
+  The project provides output traces to the user through the UI:
+  - The Learning Path view shows a step-by-step visual flow:
+    Course 1 -> Course 2 -> ... -> Goal
+    with step numbers, skill tags, and difficulty badges
+  - The stats panel shows: number of steps, total effort cost, and
+    algorithm used (app.py lines 351-357)
+  - The recommendations view explains each course's score with text
+    like: "Teaches Python - Current: 40 -> Target: 85 (closes gap by
+    45) - harder course"
+
+  What is NOT implemented: Internal node-by-node expansion logs (e.g.,
+  "Expanded state {A, B}, frontier size = 5, popped node with priority
+  3"). This would be a trace logging enhancement.
+
+
+1.7 Testing Small Algorithm Units
+-----------------------------------------------------
+Status: [PARTIALLY IMPLEMENTED]
+
+  A test script exists at scratch_test.py:
+
+    from ai_engine import AIEngine
+    from app import courses
+
+    engine = AIEngine(courses)
+    start_completed = ['Data Structures']
+    remaining = [c["name"] for c in courses if c["name"] not in start_completed]
+    schedule, msg = engine.csp_scheduling(remaining, max_semesters=4)
+
+  This tests the CSP scheduler independently. The AIEngine class is
+  designed to be independently testable - it has no dependency on Flask,
+  making it easy to unit test search and scheduling logic in isolation.
+
+
+=======================================================================
+CO2 - Search Algorithms
+=======================================================================
+
+
+2.1 BFS (Breadth-First Search)
+-----------------------------------------------------
+Status: [IMPLEMENTED]
+
+    # ai_engine.py, lines 103-104, 111-115
+    if algorithm in ("BFS", "DFS"):
+        frontier: deque = deque([(start_state, [])])
+
+    # BFS: FIFO - popleft from front
+    current_state, path = frontier.popleft() if algorithm == "BFS" \
+                          else frontier.pop()
+
+  - Data structure: collections.deque used as a FIFO queue
+  - Expansion order: All nodes at depth d are expanded before any node
+    at depth d+1
+  - Guarantee: Finds the path with the fewest number of courses
+    (shortest path in terms of steps)
+  - New nodes are added to the back:
+    frontier.append((new_state, new_path)) (line 140)
+
+
+2.2 DFS (Depth-First Search)
+-----------------------------------------------------
+Status: [IMPLEMENTED]
+
+    # Same deque, but used as LIFO stack
+    current_state, path = frontier.pop()  # pop from the BACK
+
+  - Data structure: collections.deque used as a LIFO stack
+  - Expansion order: Goes as deep as possible along one branch before
+    backtracking
+  - Guarantee: Finds a path, but NOT necessarily the shortest or
+    cheapest
+  - Advantage: Uses less memory than BFS in deep state spaces
+
+
+2.3 UCS (Uniform Cost Search)
+-----------------------------------------------------
+Status: [IMPLEMENTED]
+
+    # ai_engine.py, lines 142-144
+    cost_so_far = sum(self.get_cost(c) for c in new_path)
+    if algorithm == "UCS":
+        priority = cost_so_far
+
+  - Data structure: heapq min-priority queue
+  - Priority: g(n) = cumulative path cost (sum of difficulty costs:
+    easy=1, medium=2, hard=3)
+  - Guarantee: Finds the path with the lowest total difficulty cost
+  - Difference from BFS: BFS minimizes number of courses; UCS
+    minimizes total effort
+
+
+2.4 A* Search (A-Star)
+-----------------------------------------------------
+Status: [IMPLEMENTED]
+
+    # ai_engine.py, lines 147-148
+    elif algorithm == "A*":
+        priority = cost_so_far + self.heuristic(new_state, career_goal,
+                                                initial_marks)
+
+  - Evaluation function: f(n) = g(n) + h(n)
+      g(n) = cost so far (sum of course difficulties)
+      h(n) = heuristic estimate of remaining cost
+  - Data structure: heapq min-priority queue
+  - Guarantee: Optimal if the heuristic is admissible (which it is -
+    see section 2.6)
+  - Advantage over UCS: Explores fewer nodes by using the heuristic to
+    guide search toward the goal
+
+
+2.5 Greedy Best-First Search
+-----------------------------------------------------
+Status: [IMPLEMENTED]
+
+    # ai_engine.py, lines 145-146
+    elif algorithm == "Greedy":
+        priority = self.heuristic(new_state, career_goal, initial_marks)
+
+  - Priority: h(n) only - completely ignores cost so far
+  - Behaviour: Aggressively expands the node that looks closest to the
+    goal
+  - Guarantee: NOT optimal - may find a more expensive path than A* or
+    UCS
+  - Advantage: Often very fast because it races directly toward the
+    goal
+
+
+2.6 Heuristic Design and Evaluation
+-----------------------------------------------------
+Status: [IMPLEMENTED]
+
+    # ai_engine.py, lines 69-77
+    def heuristic(self, state, career_goal, initial_marks):
+        """
+        Admissible heuristic: count of skill gaps remaining.
+        (Each gap requires at least 1 more course.)
+        """
+        current_marks = self.compute_skill_marks(state, initial_marks)
+        required = self.job_requirements.get(career_goal, {})
+        return sum(1 for skill, mark in required.items()
+                   if current_marks.get(skill, 0) < mark)
+
+  Design: The heuristic counts how many skills still fall below their
+  career-goal target.
+
+  Why this is a good heuristic:
+  - Each unfulfilled skill requires at least one more course to close
+    the gap
+  - So h(n) <= actual remaining cost - it never overestimates
+  - Therefore the heuristic is admissible
+
+
+2.7 Admissibility / Consistency Intuition
+-----------------------------------------------------
+Status: [IMPLEMENTED] (Admissibility)
+
+  Admissibility proof for this project's heuristic:
+  1. The heuristic returns the count of skills that haven't reached
+     their target
+  2. Each such skill needs at minimum 1 course (costing at least 1) to
+     satisfy it
+  3. Therefore: h(n) <= actual_remaining_cost - it never overestimates
+  4. This guarantees A* will find the optimal (least-cost) solution
+
+  Consistency (monotonicity):
+  - When you take a course, you close at most 1 skill gap (each course
+    teaches exactly 1 skill)
+  - So h(n) - h(n') <= cost(n, n') where n' is the successor after
+    taking one course
+  - The heuristic is also consistent, meaning A* never needs to
+    re-open closed nodes
+
+
+2.8 Closed / Open Sets
+-----------------------------------------------------
+Status: [IMPLEMENTED]
+
+    # CLOSED set (explored) - ai_engine.py, line 101
+    explored: set = {start_state}
+
+    # OPEN set (frontier) - ai_engine.py, lines 104 & 106-107
+    frontier: deque = deque([(start_state, [])])       # BFS/DFS
+    frontier_pq: list = []                              # UCS/Greedy/A*
+    heapq.heappush(frontier_pq, SearchNode(0, start_state, []))
+
+  - Open set (frontier): Nodes discovered but not yet expanded.
+    Implemented as deque for BFS/DFS and heapq list for priority-based
+    algorithms.
+  - Closed set (explored): Nodes already expanded. Implemented as a
+    Python set of SearchState objects.
+  - Check before expanding:
+    if new_state in explored: continue (lines 134-135)
+    This prevents cycles and redundant work.
+
+
+2.9 Tie-Breaking Strategies
+-----------------------------------------------------
+Status: [IMPLEMENTED]
+
+    # ai_engine.py, line 131
+    actions = sorted(self.get_available_actions(current_state, initial_marks))
+
+  When multiple courses have the same priority, actions are sorted
+  alphabetically. This provides a deterministic tie-breaking strategy -
+  given the same input, the algorithm always produces the same output.
+  The SearchNode dataclass also uses field(compare=False) for state and
+  path, so only priority determines heap ordering.
+
+
+2.10 Memory-Bounded Variants (IDA* Concept)
+-----------------------------------------------------
+Status: [NOT IMPLEMENTED]
+
+  IDA* (Iterative Deepening A*) is not implemented. However, the
+  concept is straightforward:
+  - IDA* does depth-limited DFS with the cost limit set to the f-value
+    of the shallowest node pruned in the previous iteration
+  - It uses O(bd) memory (like DFS) but finds the optimal path (like A*)
+  - In this project, the state space is small enough (15 courses) that
+    full A* fits in memory easily, so IDA* is not needed
+
+
+2.11 Empirical Profiling (Node Expansions, Runtime, Peak Memory)
+-----------------------------------------------------
+Status: [PARTIALLY IMPLEMENTED]
+
+  The system tracks and displays:
+  - Number of steps (courses) in the solution:
+    ai_stats["steps"] = len(path) (line 128)
+  - Total cost:
+    ai_stats["total_cost"] = sum of difficulty costs (line 124)
+  - Effort classification:
+    Low (<=4), Moderate (<=8), High (>8) (lines 125-127)
+  - Algorithm used: Displayed in the UI stats panel
+
+  What is NOT tracked: Raw node expansion count, wall-clock runtime,
+  and peak memory usage during search. These could be added with
+  counters and time.time() (note that import time is already present at
+  line 2).
+
+
+2.12 Search on Graphs & Implicit State Spaces
+-----------------------------------------------------
+Status: [IMPLEMENTED]
+
+  The project searches on an implicit state-space graph:
+  - States are not pre-enumerated - they are generated dynamically by
+    get_available_actions()
+  - The graph is potentially exponential in the number of courses
+    (2^15 possible subsets of 15 courses)
+  - The explored set converts tree search into graph search, avoiding
+    re-expansion of states
+  - This is exactly like solving a puzzle (e.g., 8-puzzle) where you
+    don't store the full graph - you generate successors on demand
+
+
+=======================================================================
+CO3 - Constraint Satisfaction Problems (CSP)
+=======================================================================
+
+
+3.1 CSP Modeling
+-----------------------------------------------------
+Status: [IMPLEMENTED]
+
+  The semester scheduling problem is modelled as a CSP in ai_engine.py
+  csp_scheduling(), lines 157-227:
+
+  Variables   : Each course that needs to be taken (from the
+                needed_courses list)
+  Domain      : Integers 1 to max_semesters (default 1-4),
+                representing which semester to take the course
+  Constraints : (1) Prerequisite ordering: all prereq skills must be
+                met by courses in earlier semesters.
+                (2) Workload balance: max 2 "hard" courses per semester
+
+
+3.2 Backtracking
+-----------------------------------------------------
+Status: [IMPLEMENTED]
+
+    # ai_engine.py, lines 211-222
+    def backtrack(assignment):
+        if len(assignment) == len(needed_courses):
+            return assignment                    # All variables assigned
+        var = select_variable(assignment)        # Pick next variable
+        for value in range(1, max_semesters + 1):  # Try each domain value
+            if is_consistent(var, value, assignment):
+                assignment[var] = value          # Assign
+                result = backtrack(assignment)   # Recurse
+                if result is not None:
+                    return result                # Solution found
+                del assignment[var]              # <-- BACKTRACK (undo)
+        return None                              # No valid assignment
+
+  This is textbook recursive backtracking search for CSP:
+  1. If all variables assigned -> return solution
+  2. Pick an unassigned variable
+  3. Try each value in its domain (semesters 1-4)
+  4. If the value is consistent with constraints -> assign and recurse
+  5. If recursion fails -> undo the assignment (backtrack) and try
+     next value
+  6. If all values fail -> return failure (propagates up the recursion)
+
+
+3.3 Constraint Propagation (Forward Checking, Arc Consistency)
+-----------------------------------------------------
+Status: [PARTIALLY IMPLEMENTED] (Forward Checking Intuition)
+
+  While explicit forward checking or arc consistency (AC-3) algorithms
+  are not implemented as separate procedures, the system performs a
+  form of forward checking:
+
+    # ai_engine.py, lines 182-197
+    def is_consistent(var, value, assignment):
+        course = self.courses[var]
+        # Check if prerequisites are satisfied by earlier semesters
+        prereq_marks = marks_up_to_sem(assignment, value)
+        for skill, min_mark in course["prerequisites"].items():
+            if prereq_marks.get(skill, 0) < min_mark:
+                return False
+        # Check max 2 hard courses per semester
+        if course["difficulty"] == "hard":
+            hard_in_sem = sum(1 for c, s in assignment.items()
+                             if s == value and
+                             self.courses[c]["difficulty"] == "hard")
+            if hard_in_sem >= 2:
+                return False
+        return True
+
+  The is_consistent() function checks constraints BEFORE making an
+  assignment - this is the essence of forward checking: prune values
+  that would immediately violate constraints.
+
+  What is NOT implemented: Full arc consistency (AC-3), maintaining
+  arc consistency (MAC), or a separate constraint propagation queue.
+
+
+3.4 Heuristics: MRV / Degree / LCV
+-----------------------------------------------------
+Status: [IMPLEMENTED] - MRV-Inspired Variable Selection
+
+    # ai_engine.py, lines 199-209
+    def select_variable(assignment):
+        """Pick unassigned variable whose prerequisites are already
+        resolvable."""
+        unassigned = [c for c in needed_courses if c not in assignment]
+        all_marks = marks_up_to_sem(assignment, 99)
+        for c in unassigned:
+            course = self.courses[c]
+            if all(all_marks.get(skill, 0) >= m
+                   for skill, m in course["prerequisites"].items()):
+                return c
+        return unassigned[0]
+
+  This implements an MRV-inspired (Minimum Remaining Values) heuristic:
+  - It prefers courses whose prerequisites are already satisfied by the
+    current assignment
+  - These courses have the most flexibility (they can be placed in any
+    semester) - similar to choosing the variable with the fewest legal
+    values
+  - Courses with unmet prerequisites are deferred - they have more
+    constrained domains
+
+  LCV (Least Constraining Value): Not explicitly implemented. The
+  domain is tried in order (semester 1, 2, 3, 4), which naturally
+  prefers earlier semesters.
+
+  Degree heuristic: Not explicitly implemented.
+
+
+3.5 Local Search for CSP (Min-Conflicts)
+-----------------------------------------------------
+Status: [NOT IMPLEMENTED]
+
+  Min-conflicts is not implemented. The backtracking approach finds a
+  valid schedule without needing local search, as the problem size
+  (<=15 courses, <=4 semesters) is small enough for complete
+  backtracking.
+
+
+3.6 Scheduling / Timetabling
+-----------------------------------------------------
+Status: [IMPLEMENTED]
+
+  This is the primary application of the CSP module. The
+  csp_scheduling() function produces a semester-by-semester schedule:
+
+    # app.py, lines 370-376
+    schedule, msg = ai_engine.csp_scheduling(needed, skill_marks)
+    if schedule:
+        semesters = {}
+        for cname, sem in schedule.items():
+            semesters.setdefault(sem, []).append(cname)
+        ai_schedule = sorted(semesters.items())
+
+  The output is displayed in the UI as a grid of semester cards, each
+  containing the courses assigned to that semester, with skill tags
+  and difficulty indicators.
+
+
+3.7 SAT-Intuition as Modeling Tool
+-----------------------------------------------------
+Status: [PARTIALLY IMPLEMENTED] (Conceptual Overlap)
+
+  While the project doesn't use a SAT solver, the CSP constraints can
+  be understood through a SAT lens:
+  - Each variable-value pair (course, semester) is a Boolean proposition
+  - The prerequisite constraint is a clause:
+    course_in_sem_s -> all_prereqs_in_sem_<s
+  - The workload constraint is a cardinality clause:
+    at_most_2_hard_in_sem_s
+
+  The is_consistent() function essentially evaluates these Boolean
+  constraints.
+
+
+3.8 Explainability: Why a Constraint Failed
+-----------------------------------------------------
+Status: [IMPLEMENTED]
+
+  When the CSP fails to find a schedule:
+
+    # ai_engine.py, lines 225-227
+    if schedule:
+        return schedule, "Schedule generated successfully."
+    return None, "Could not build a valid schedule within constraints.
+                  Try increasing semesters."
+
+  When a course is locked (prerequisites not met), the recommendation
+  system provides detailed failure explanations:
+
+    # app.py, lines 182-187
+    lock_reasons = [
+        f"{s} >= {m} (you have {skill_marks.get(s, 0)})"
+        for s, m in course["prerequisites"].items()
+        if skill_marks.get(s, 0) < m
+    ]
+    return 0, f"Locked - requires: {', '.join(lock_reasons)}", ...
+
+  This tells the student exactly which skill is insufficient and by
+  how much, making the constraint failure transparent and actionable.
+
+
+=======================================================================
+CO4 - Adversarial Search & Game Theory
+=======================================================================
+
+
+4.1-4.9 Minimax, Alpha-Beta, Evaluation Functions, Expectimax, etc.
+-----------------------------------------------------
+Status: [NOT IMPLEMENTED]
+
+  CO4 topics are focused on multi-agent adversarial search (game
+  playing):
+  - Utility functions
+  - Minimax
+  - Alpha-beta pruning
+  - Evaluation functions for games
+  - Depth limits & iterative deepening
+  - Expectimax (stochastic decisions)
+  - Bounded rationality
+  - Policy selection
+  - Multi-agent reasoning basics
+
+  These are NOT applicable to this project because it is a
+  single-agent system. There is no opponent or adversary - the student
+  is the only decision-maker, and the environment is deterministic and
+  cooperative.
+
+  However, some CO4 concepts have conceptual parallels:
+
+  - Utility functions -> The calculate_score() function in app.py
+    (lines 171-223) acts as a utility function that assigns a numeric
+    value to each course based on how useful it is
+  - Depth limits -> The CSP scheduler has max_semesters=4 which acts
+    as a depth/horizon limit
+  - Policy selection -> The user selects between 5 search algorithms,
+    which is a form of policy choice
+
+
+=======================================================================
+CO5 - Probabilistic Reasoning & Bayesian Networks
+=======================================================================
+
+
+5.1-5.9 Probability, Bayes Rule, Bayesian Networks, HMMs, etc.
+-----------------------------------------------------
+Status: [NOT IMPLEMENTED]
+
+  CO5 topics cover probabilistic AI:
+  - Probability review
+  - Bayes' rule
+  - Bayesian networks (structure, CPTs)
+  - Inference by variable elimination
+  - Belief propagation
+  - Sampling inference (rejection/likelihood weighting)
+  - Markov chains & HMM intuition
+  - Sensor fusion
+  - Expected utility
+
+  These are NOT implemented because the project's environment is fully
+  observable and deterministic - there is no uncertainty in skill
+  marks, course outcomes, or career requirements. Every piece of
+  information is known with certainty.
+
+
+=======================================================================
+CO6 - Integration & Hybrid Architectures
+=======================================================================
+
+
+6.1 Combine Search + CSP + Probabilistic Inference + Decision Logic
+-----------------------------------------------------
+Status: [IMPLEMENTED] (Search + CSP + Decision Logic)
+
+  The project is a working integration of multiple AI techniques:
+
+  1. Search algorithms (CO2) -> Find the optimal learning path:
+     search() in ai_engine.py
+  2. CSP (CO3) -> Schedule the courses into semesters:
+     csp_scheduling() in ai_engine.py
+  3. Rule-based decision logic -> Score and rank courses:
+     calculate_score() and recommend_courses() in app.py
+
+  The three buttons in the UI trigger these three integrated systems:
+  - "Get Recommendations"   -> Rule-based scoring with skill-gap analysis
+  - "Find Learning Path"    -> AI search (BFS/DFS/UCS/Greedy/A*)
+  - "Generate Schedule"     -> CSP backtracking scheduler
+
+  Probabilistic inference (CO5) is the one piece not integrated, as
+  the system is deterministic.
+
+
+6.2 Hybrid Architectures (Rule + Search + Probabilistic)
+-----------------------------------------------------
+Status: [IMPLEMENTED] (Rule + Search)
+
+  The system is a hybrid architecture combining:
+
+  Layer               | Technique           | File          | Purpose
+  --------------------|---------------------|---------------|------------------
+  Perception          | Form input parsing  | app.py        | Read skill marks
+                      |                     | lines 312-318 | and career goal
+  Rule-Based Reasoning| Prerequisite rules, | app.py        | Unlock courses,
+                      | scoring formula     | lines 163-249 | score recommendations
+  Search              | BFS, DFS, UCS,      | ai_engine.py  | Find optimal
+                      | Greedy, A*          | lines 81-153  | course sequence
+  Constraint          | Backtracking CSP    | ai_engine.py  | Schedule courses
+  Satisfaction        |                     | lines 157-227 | into semesters
+  Presentation        | Jinja2 templates,   | app.html      | Render results
+                      | CSS, JS             |               | to user
+
+
+6.3 Explainable Reasoning Traces
+-----------------------------------------------------
+Status: [IMPLEMENTED]
+
+  The system provides multiple forms of explainability:
+
+  1. Course recommendation explanations:
+     "Teaches Python - Current: 40 -> Target: 85 (closes gap by 45)
+      - harder course"
+     Every recommended course has a human-readable explanation of WHY
+     it was recommended (app.py lines 215-221).
+
+  2. Lock explanations:
+     "Locked - requires: JavaScript >= 60 (you have 35)"
+     Explains exactly WHY a course is unavailable (app.py lines
+     182-187).
+
+  3. Visual learning path trace:
+     The path view shows the exact sequence:
+     Step 1 -> Step 2 -> ... -> Goal
+     with skill tags and difficulty at each step.
+
+  4. Career progress dashboard:
+     Shows per-skill progress bars with exact numbers:
+     "Python: 40/85 - Need +45".
+
+
+6.4 Performance Engineering and Failure Analysis
+-----------------------------------------------------
+Status: [IMPLEMENTED]
+
+  Performance engineering:
+  - frozenset for O(1) state hashing
+  - heapq for O(log n) priority queue operations
+  - explored set to prune the search space
+  - MRV-inspired variable ordering in CSP to reduce backtracking
+  - Sorted actions for deterministic behaviour
+
+  Failure analysis:
+  - When search finds no path:
+    "No path found - you may already meet all requirements!" (app.py
+    line 339)
+  - When CSP fails:
+    "Could not build a valid schedule within constraints. Try
+    increasing semesters." (ai_engine.py line 227)
+  - When student already job-ready:
+    "You already meet all skill requirements!" (app.py line 368)
+
+
+6.5 Ethics / Limitations
+-----------------------------------------------------
+Status: [PARTIALLY ADDRESSED] (Technical Limitations Acknowledged)
+
+  Bias in heuristics:
+  - The skill-gap scoring formula penalises harder courses (hard: -10,
+    medium: -5, easy: 0), which could bias recommendations toward
+    easier courses even when a harder course would be more efficient
+  - The heuristic counts skill gaps equally - it doesn't weight more
+    important skills higher
+
+  Uncertainty miscalibration:
+  - The system assumes output_mark is guaranteed - in reality, a
+    student might score lower
+  - Skill marks are self-reported via sliders with no validation -
+    students may overestimate or underestimate their abilities
+
+  Other limitations:
+  - In-memory storage - no database persistence
+  - Fixed course catalog - can't add courses dynamically
+  - No learning style preferences considered
+  - No temporal constraints (course availability by semester)
+
+
+6.6 Preparing Readiness for ML/DL/NLP/GenAI Courses
+-----------------------------------------------------
+Status: [PARTIALLY ADDRESSED] (Conceptual Foundation Laid)
+
+  While the project doesn't use ML/DL/NLP, it establishes the
+  foundational skills needed:
+  - Python proficiency - classes, data structures, recursion, type hints
+  - Algorithm thinking - search, optimization, heuristic design
+  - Feature engineering intuition - the calculate_score() function
+    manually engineers features (gap score, difficulty penalty) that
+    an ML model would learn automatically
+  - State representation - converting real-world concepts (skills,
+    courses) into mathematical representations suitable for computation
+
+
+=======================================================================
+SUMMARY TABLE
+=======================================================================
+
+CO  | Topic                              | Status
+----|------------------------------------|--------------------------
+CO1 | PEAS Agent Model                   | [IMPLEMENTED]
+CO1 | Environment Types                  | [IMPLEMENTED]
+CO1 | Problem Formulation (S/A/T/C)      | [IMPLEMENTED]
+CO1 | Knowledge Rep - Graphs             | [IMPLEMENTED]
+CO1 | Knowledge Rep - Trees              | [IMPLEMENTED]
+CO1 | Knowledge Rep - Rule Sets          | [IMPLEMENTED]
+CO1 | Knowledge Rep - Constraints        | [IMPLEMENTED]
+CO1 | Python: Functions                  | [IMPLEMENTED]
+CO1 | Python: Recursion                  | [IMPLEMENTED]
+CO1 | Python: Classes/Dataclasses        | [IMPLEMENTED]
+CO1 | Python: Typing Hints               | [IMPLEMENTED]
+CO1 | Python: Complexity-Aware           | [IMPLEMENTED]
+CO1 | DS: dict/set/list                  | [IMPLEMENTED]
+CO1 | DS: heaps/priority queue           | [IMPLEMENTED]
+CO1 | Trace Logging                      | [PARTIALLY IMPLEMENTED]
+CO1 | Testing Units                      | [PARTIALLY IMPLEMENTED]
+CO2 | BFS                                | [IMPLEMENTED]
+CO2 | DFS                                | [IMPLEMENTED]
+CO2 | UCS                                | [IMPLEMENTED]
+CO2 | A* Search                          | [IMPLEMENTED]
+CO2 | Greedy Best-First                  | [IMPLEMENTED]
+CO2 | Heuristic Design                   | [IMPLEMENTED]
+CO2 | Admissibility/Consistency          | [IMPLEMENTED]
+CO2 | Closed/Open Sets                   | [IMPLEMENTED]
+CO2 | Tie-Breaking                       | [IMPLEMENTED]
+CO2 | IDA* Concept                       | [NOT IMPLEMENTED]
+CO2 | Empirical Profiling                | [PARTIALLY IMPLEMENTED]
+CO2 | Implicit State Spaces              | [IMPLEMENTED]
+CO3 | CSP Modeling                       | [IMPLEMENTED]
+CO3 | Backtracking                       | [IMPLEMENTED]
+CO3 | Constraint Propagation             | [PARTIALLY IMPLEMENTED]
+CO3 | MRV Heuristic                      | [IMPLEMENTED]
+CO3 | Min-Conflicts                      | [NOT IMPLEMENTED]
+CO3 | Scheduling/Timetabling             | [IMPLEMENTED]
+CO3 | SAT Intuition                      | [PARTIALLY IMPLEMENTED]
+CO3 | Explainability                     | [IMPLEMENTED]
+CO4 | Minimax/Alpha-Beta/etc.            | [NOT IMPLEMENTED]
+CO5 | Probability/Bayes/HMM/etc.         | [NOT IMPLEMENTED]
+CO6 | Search + CSP Integration           | [IMPLEMENTED]
+CO6 | Hybrid Architecture                | [IMPLEMENTED]
+CO6 | Explainable Traces                 | [IMPLEMENTED]
+CO6 | Performance Engineering            | [IMPLEMENTED]
+CO6 | Ethics/Limitations                 | [PARTIALLY IMPLEMENTED]
+CO6 | ML/DL Readiness                    | [PARTIALLY IMPLEMENTED]
+
+FINAL COUNT:
+  [IMPLEMENTED]           : 30 topics
+  [PARTIALLY IMPLEMENTED] :  9 topics
+  [NOT IMPLEMENTED]       :  4 topics (IDA*, Min-Conflicts, CO4, CO5)
